@@ -6,8 +6,8 @@ html[data-font-size="large"] {
   font-size: 120%;
 }
 
-html[data-font-size="large"] [class~="text-[11px]"] {
-  font-size: calc(11px * 1.2) !important;
+html[data-font-size="large"] .text-\[11px\] {
+  font-size: 14px;
 }
 
 @media print {
