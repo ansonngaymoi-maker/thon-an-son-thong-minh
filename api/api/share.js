@@ -8,11 +8,31 @@ const escapeHtml = (str = '') =>
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
 
-const stripMarkdown = (str = '') =>
-  String(str)
-    .replace(/[#*_`>~-]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
+const stripMeta = (raw = '') => {
+  let text = String(raw || '');
+  if (text.startsWith('__ANN_SCHEDULE__:')) {
+    const nl = text.indexOf('\n');
+    text = nl === -1 ? '' : text.slice(nl + 1);
+  }
+  if (text.startsWith('__IS_NEWS__:1\n')) {
+    text = text.slice('__IS_NEWS__:1\n'.length);
+  }
+  let embeddedImg = '';
+  if (text.startsWith('__NEWS_IMAGE__:')) {
+    const nl = text.indexOf('\n');
+    if (nl !== -1) {
+      try {
+        const meta = JSON.parse(text.slice('__NEWS_IMAGE__:'.length, nl));
+        embeddedImg = String(meta?.imageUrl || '');
+      } catch (_e) {}
+      text = text.slice(nl + 1);
+    }
+  }
+  return {
+    cleanText: text.replace(/[#*_`>~-]/g, ' ').replace(/\s+/g, ' ').trim(),
+    embeddedImg,
+  };
+};
 
 export default async function handler(req, res) {
   const supabaseUrl = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL;
@@ -26,28 +46,19 @@ export default async function handler(req, res) {
   const origin = `${proto}://${host}`;
 
   const rawId = String(req.query?.id || '').trim();
-  const rawType = String(req.query?.type || '').trim();
+  const rawType = String(req.query?.type || 'announcements').trim();
 
   let title = 'Thôn An Sơn – Xã Cam Lộ, Tỉnh Quảng Trị';
-  let description = 'Cổng thông tin, thông báo, tin tức và thư viện số Thôn An Sơn, xã Cam Lộ, tỉnh Quảng Trị.';
+  let description = 'Cổng thông tin cộng đồng, thông báo, tin tức và thư viện ảnh Thôn An Sơn, xã Cam Lộ, tỉnh Quảng Trị.';
   let image = `${origin}/logo.png`;
-  let targetUrl = `${origin}/`;
-
-  if (rawId) {
-    targetUrl = `${origin}/?post=${encodeURIComponent(rawId)}`;
-  }
+  let targetUrl = rawId ? `${origin}/?post=${encodeURIComponent(`${rawType}-${rawId}`)}` : `${origin}/`;
 
   if (supabaseUrl && supabaseKey && rawId) {
     try {
       const supabase = createClient(supabaseUrl, supabaseKey);
+      const tables = [...new Set([rawType, 'announcements', 'news', 'events'])];
 
-      const candidateTables = rawType
-        ? [rawType, 'announcements', 'news', 'schedules', 'digital_albums']
-        : ['announcements', 'news', 'schedules', 'digital_albums'];
-
-      const uniqueTables = [...new Set(candidateTables)];
-
-      for (const table of uniqueTables) {
+      for (const table of tables) {
         const { data, error } = await supabase
           .from(table)
           .select('*')
@@ -55,39 +66,21 @@ export default async function handler(req, res) {
           .maybeSingle();
 
         if (!error && data) {
-          const itemTitle =
-            data.title ||
-            data.tieu_de ||
-            data.name ||
-            'Thông tin Thôn An Sơn – Xã Cam Lộ';
-
-          const rawContent =
-            data.summary ||
-            data.content ||
-            data.noi_dung ||
-            data.description ||
-            description;
-
-          const cleanDesc = stripMarkdown(rawContent).slice(0, 180) || description;
-
-          const rawImg =
-            data.image_url ||
-            data.cover_url ||
-            data.thumbnail_url ||
-            data.image ||
-            '';
+          const itemTitle = data.title || 'Thông tin Thôn An Sơn – Xã Cam Lộ';
+          const parsed = stripMeta(data.content || data.description || '');
+          const desc = parsed.cleanText.slice(0, 180) || description;
+          const img = data.image_url || parsed.embeddedImg || '';
 
           title = `${itemTitle} | Thôn An Sơn – Xã Cam Lộ`;
-          description = cleanDesc;
-          if (rawImg && /^https?:\/\//i.test(rawImg)) {
-            image = rawImg;
+          description = desc;
+          if (img && /^https?:\/\//i.test(img)) {
+            image = img;
           }
+          targetUrl = `${origin}/?post=${encodeURIComponent(`${table}-${rawId}`)}`;
           break;
         }
       }
-    } catch (_) {
-      // Nếu lỗi truy vấn vẫn trả về thẻ mặc định an toàn của trang thôn
-    }
+    } catch (_e) {}
   }
 
   const safeTitle = escapeHtml(title);
@@ -105,7 +98,6 @@ export default async function handler(req, res) {
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>${safeTitle}</title>
     <meta name="description" content="${safeDesc}" />
-
     <meta property="og:type" content="article" />
     <meta property="og:site_name" content="Thôn An Sơn – Xã Cam Lộ, Tỉnh Quảng Trị" />
     <meta property="og:title" content="${safeTitle}" />
@@ -113,20 +105,16 @@ export default async function handler(req, res) {
     <meta property="og:image" content="${safeImage}" />
     <meta property="og:image:secure_url" content="${safeImage}" />
     <meta property="og:url" content="${safeTarget}" />
-
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="${safeTitle}" />
     <meta name="twitter:description" content="${safeDesc}" />
     <meta name="twitter:image" content="${safeImage}" />
-
     <meta http-equiv="refresh" content="0;url=${safeTarget}" />
   </head>
   <body style="font-family: system-ui, -apple-system, sans-serif; padding: 24px; text-align: center; color: #1e293b;">
     <p>Đang mở nội dung <strong>${safeTitle}</strong>...</p>
     <p><a href="${safeTarget}" style="color: #15803d; font-weight: 600;">Bấm vào đây nếu trình duyệt không tự chuyển trang</a></p>
-    <script>
-      window.location.replace(${JSON.stringify(targetUrl)});
-    </script>
+    <script>window.location.replace(${JSON.stringify(targetUrl)});</script>
   </body>
 </html>`);
 }
