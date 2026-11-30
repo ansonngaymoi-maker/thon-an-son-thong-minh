@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import { supabase, isConfigured } from './supabaseClient';
 
-const APP_VERSION = 'v1.7.0';
+const APP_VERSION = 'v1.8.0';
 const PUBLIC_PAGE_SIZE = 6;
 const MAX_ALBUM_PHOTOS = 15;
 const SEEN_IDS_KEY = 'thon_an_son_seen_post_ids_v1';
@@ -26,7 +26,6 @@ const FEEDBACK_ATTACHMENT_BUCKET = 'phan-anh-dinh-kem';
 const MAX_FEEDBACK_ATTACHMENT_COUNT = 3;
 const MAX_FEEDBACK_ATTACHMENT_SIZE = 8 * 1024 * 1024;
 const MAX_FEEDBACK_ATTACHMENTS_TOTAL_SIZE = 15 * 1024 * 1024;
-const NEWS_ITEMS_PER_SECTION = 5;
 const FEEDBACK_ATTACHMENT_MIME_TYPES = {
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
@@ -63,6 +62,7 @@ const DEFAULT_SETTINGS = {
   village_name: 'THÔN AN SƠN',
   subtitle: 'Xã Cam Lộ – Tỉnh Quảng Trị',
   address: 'Thôn An Sơn, xã Cam Lộ, tỉnh Quảng Trị',
+  header_banner_url: '',
   cultural_house_name: 'Nhà văn hóa thôn An Sơn',
   cultural_house_query: CULTURAL_HOUSE_MAP_QUERY,
   cultural_house_lat: '',
@@ -391,7 +391,7 @@ const parseEventInfo = (ev) => {
 export default function App() {
   const isInitialAdmin = typeof window !== 'undefined' && window.location.pathname.startsWith('/admin');
   const [mode, setMode] = useState(isInitialAdmin ? 'admin' : 'public');
-  const [tab, setTab] = useState('home');
+  const [tab, setTab] = useState('home'); // 'home' | 'announcements' | 'feed' | 'albums' | 'finance' | 'directory' | 'voice'
   const [feedSubTab, setFeedSubTab] = useState('all');
   const [directorySubTab, setDirectorySubTab] = useState('officials');
   const [voiceSubTab, setVoiceSubTab] = useState('feedback');
@@ -437,11 +437,16 @@ export default function App() {
   const [photoAlbums, setPhotoAlbums] = useState([]);
   const [loading, setLoading] = useState(true);
 
+  // Hero Slider state on Home
+  const [heroSlideIdx, setHeroSlideIdx] = useState(0);
+  const heroSwipeStartXRef = useRef(0);
+
   // Photo Album Viewer (Public) & Manager (Admin)
   const [activeAlbumModal, setActiveAlbumModal] = useState(null); // { album, index }
   const [newAlbumTitle, setNewAlbumTitle] = useState('');
   const [newAlbumDesc, setNewAlbumDesc] = useState('');
   const [newAlbumFiles, setNewAlbumFiles] = useState([]);
+  const [sendPushOnAlbum, setSendPushOnAlbum] = useState(true);
   const [savingAlbum, setSavingAlbum] = useState(false);
   const [uploadingToAlbumId, setUploadingToAlbumId] = useState(null);
   const [editingAlbumId, setEditingAlbumId] = useState(null);
@@ -498,7 +503,8 @@ export default function App() {
   const [pushSubscribed, setPushSubscribed] = useState(false);
 
   // Pagination states
-  const [homeAnnPage, setHomeAnnPage] = useState(1);
+  const [homeFeedPage, setHomeFeedPage] = useState(1);
+  const [annTabPage, setAnnTabPage] = useState(1);
   const [feedAnnPage, setFeedAnnPage] = useState(1);
   const [feedNewsPage, setFeedNewsPage] = useState(1);
   const [albumsPage, setAlbumsPage] = useState(1);
@@ -704,7 +710,7 @@ export default function App() {
     }
   };
 
-  // ==================== PHOTO ALBUM ADMIN HANDLERS (MAX 15 PHOTOS / ALBUM) ====================
+  // ==================== PHOTO ALBUM ADMIN HANDLERS (MAX 15 PHOTOS / ALBUM + PUSH NOTIFICATION) ====================
   const uploadAlbumPhotoFiles = async (files) => {
     const uploaded = [];
     for (const file of files) {
@@ -759,13 +765,16 @@ export default function App() {
     setSavingAlbum(true);
     try {
       const photos = await uploadAlbumPhotoFiles(newAlbumFiles.slice(0, MAX_ALBUM_PHOTOS));
-      const { error } = await supabase.from('digital_albums').insert([
-        {
-          title: cleanTitle,
-          description: newAlbumDesc.trim(),
-          photos,
-        },
-      ]);
+      const { data: insertedRows, error } = await supabase
+        .from('digital_albums')
+        .insert([
+          {
+            title: cleanTitle,
+            description: newAlbumDesc.trim(),
+            photos,
+          },
+        ])
+        .select();
       if (error) {
         throw new Error(
           error.message.includes('digital_albums')
@@ -773,11 +782,25 @@ export default function App() {
             : error.message
         );
       }
+      const createdAlbum = insertedRows?.[0];
+      let msg = `Đã tạo album "${cleanTitle}" (${photos.length}/${MAX_ALBUM_PHOTOS} ảnh)!`;
+      if (sendPushOnAlbum) {
+        const pushRes = await dispatchOneSignalPush({
+          heading: `Ảnh mới – ${appSettings.village_name}`,
+          content: `Album "${cleanTitle}" (${photos.length} ảnh) vừa được đăng tải.`,
+          launchUrl: createdAlbum ? `${siteUrl}/?post=digital_albums-${createdAlbum.id}` : `${siteUrl}/`,
+          imageUrl: photos[0]?.url || undefined,
+          target: 'all',
+        });
+        msg = formatPushResultMessage(`Đã đăng album "${cleanTitle}"!`, pushRes);
+      }
+
       setNewAlbumTitle('');
       setNewAlbumDesc('');
       setNewAlbumFiles([]);
+      setSendPushOnAlbum(true);
       await fetchPublicData();
-      showToast(`Đã tạo album "${cleanTitle}" (${photos.length}/${MAX_ALBUM_PHOTOS} ảnh)!`);
+      showToast(msg, 6000);
     } catch (err) {
       showToast('Lỗi tạo album: ' + (err?.message || 'Vui lòng thử lại.'));
     } finally {
@@ -811,8 +834,21 @@ export default function App() {
         .update({ photos: nextPhotos })
         .eq('id', album.id);
       if (error) throw new Error(error.message);
+
+      let msg = `Đã thêm ${addedPhotos.length} ảnh vào album (${nextPhotos.length}/${MAX_ALBUM_PHOTOS} ảnh)!`;
+      if (addedPhotos.length > 0) {
+        const pushRes = await dispatchOneSignalPush({
+          heading: `Bổ sung ảnh mới – ${appSettings.village_name}`,
+          content: `Đã thêm ${addedPhotos.length} ảnh mới vào album "${album.title}" (${nextPhotos.length}/${MAX_ALBUM_PHOTOS} ảnh).`,
+          launchUrl: `${siteUrl}/?post=digital_albums-${album.id}`,
+          imageUrl: addedPhotos[0]?.url || nextPhotos[0]?.url || undefined,
+          target: 'all',
+        });
+        msg = formatPushResultMessage(`Đã thêm ${addedPhotos.length} ảnh vào "${album.title}"!`, pushRes);
+      }
+
       await fetchPublicData();
-      showToast(`Đã thêm ${addedPhotos.length} ảnh vào album (${nextPhotos.length}/${MAX_ALBUM_PHOTOS} ảnh)!`);
+      showToast(msg, 6000);
     } catch (err) {
       showToast('Lỗi thêm ảnh: ' + (err?.message || 'Vui lòng thử lại.'));
     } finally {
@@ -1090,14 +1126,14 @@ export default function App() {
       return;
     }
 
-    setTab('feed');
     if (postKey.startsWith('announcements-')) {
-      setFeedSubTab('announcements');
       const targetId = postKey.slice('announcements-'.length);
       const foundAnn = announcements.find((item) => String(item.id) === String(targetId));
       if (foundAnn) {
         const parsed = parseScheduledItem(foundAnn.content);
         if (parsed.isNewsPost) {
+          setTab('feed');
+          setFeedSubTab('news');
           const parsedNews = parseNewsContent(parsed.cleanContent);
           openNewsDetail({
             id: `sch-${foundAnn.id}`,
@@ -1110,12 +1146,15 @@ export default function App() {
             video_url: '',
           });
         } else {
+          setTab('announcements');
           openAnnouncementDetail({ ...foundAnn, cleanContent: parsed.cleanContent });
         }
       } else {
+        setTab('announcements');
         pendingUrlPostRef.current = postKey;
       }
     } else if (postKey.startsWith('news-')) {
+      setTab('feed');
       setFeedSubTab('news');
       const targetId = postKey.slice('news-'.length);
       const foundNews = news.find((item) => String(item.id) === String(targetId));
@@ -1126,8 +1165,10 @@ export default function App() {
         pendingUrlPostRef.current = postKey;
       }
     } else if (postKey.startsWith('events-')) {
+      setTab('feed');
       setFeedSubTab('events');
     } else {
+      setTab('feed');
       setFeedSubTab('all');
     }
     setTimeout(() => {
@@ -1569,6 +1610,7 @@ export default function App() {
       const normalized = {
         ...DEFAULT_SETTINGS,
         ...settingsForm,
+        header_banner_url: String(settingsForm.header_banner_url || '').trim(),
         cultural_house_lat: String(settingsForm.cultural_house_lat || '').trim(),
         cultural_house_lng: String(settingsForm.cultural_house_lng || '').trim(),
       };
@@ -1580,8 +1622,39 @@ export default function App() {
       if (error) {
         showToast('Đã lưu cài đặt trên thiết bị này (bảng app_settings chưa tạo trên Supabase: ' + error.message + ')', 6000);
       } else {
-        showToast('Đã lưu cài đặt và ghim vị trí Nhà văn hóa thôn An Sơn thành công!');
+        showToast('Đã lưu cài đặt, ảnh phông nền và vị trí Nhà văn hóa thành công!');
       }
+    } finally {
+      setSavingSettings(false);
+    }
+  };
+
+  const handleUploadHeaderBanner = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const mimeType = getNewsImageMimeType(file);
+    if (!mimeType) {
+      showToast('Chỉ nhận ảnh JPG, PNG, WEBP, GIF hoặc HEIC.');
+      return;
+    }
+    if (file.size > 6 * 1024 * 1024) {
+      showToast('Ảnh phông nền tối đa 6MB.');
+      return;
+    }
+    setSavingSettings(true);
+    try {
+      const ext = NEWS_IMAGE_EXTENSIONS[mimeType] || 'jpg';
+      const path = `banner/header-bg-${Date.now()}.${ext}`;
+      const { error: upErr } = await supabase.storage
+        .from('anh-thong-bao')
+        .upload(path, file, { cacheControl: '3600', upsert: false, contentType: mimeType });
+      if (upErr) throw new Error(upErr.message);
+      const { data: pub } = supabase.storage.from('anh-thong-bao').getPublicUrl(path);
+      setSettingsForm((prev) => ({ ...prev, header_banner_url: pub.publicUrl }));
+      showToast('Đã tải ảnh phông nền! Nhớ bấm "Lưu cài đặt" để áp dụng.');
+    } catch (err) {
+      showToast('Lỗi tải ảnh phông nền: ' + (err?.message || 'Vui lòng thử lại.'));
     } finally {
       setSavingSettings(false);
     }
@@ -2151,6 +2224,64 @@ export default function App() {
     }),
   ];
 
+  // Danh sách bài viết nổi bật cho băng chuyền chuyển động (Hero Slider) trên Trang chủ
+  const featuredSliderItems = [
+    ...publishedAnnouncements.map((a) => ({
+      key: `ann-${a.id}`,
+      badge: a.priority === 'urgent' ? 'Khẩn cấp' : a.priority === 'important' ? 'Quan trọng' : 'Thông báo',
+      title: a.title,
+      summary: a.cleanContent,
+      imageUrl: a.image_url || appSettings.header_banner_url || '/logo.png',
+      createdAt: a.created_at,
+      onOpen: () => openAnnouncementDetail(a),
+    })),
+    ...allPublishedNews.map((n) => ({
+      key: `news-${n.id}`,
+      badge: 'Tin mới',
+      title: n.title,
+      summary: n.content,
+      imageUrl: n.image_url || appSettings.header_banner_url || '/logo.png',
+      createdAt: n.created_at,
+      onOpen: () => openNewsDetail(n),
+    })),
+  ].slice(0, 6);
+
+  // Danh sách tổng hợp Tin tức - Thông báo mới nhất cho Trang chủ
+  const combinedLatestFeed = [
+    ...publishedAnnouncements.map((a) => ({
+      key: `latest-ann-${a.id}`,
+      badge: a.priority === 'urgent' ? 'Khẩn cấp' : 'Thông báo',
+      badgeClass: a.priority === 'urgent' ? 'bg-red-100 text-red-700' : 'bg-emerald-100 text-emerald-800',
+      title: a.title,
+      summary: a.cleanContent,
+      imageUrl: a.image_url || '',
+      createdAt: a.created_at,
+      shareType: 'announcements',
+      shareId: a.id,
+      onOpen: () => openAnnouncementDetail(a),
+    })),
+    ...allPublishedNews.map((n) => ({
+      key: `latest-news-${n.id}`,
+      badge: 'Tin mới',
+      badgeClass: 'bg-sky-100 text-sky-800',
+      title: n.title,
+      summary: n.content,
+      imageUrl: n.image_url || '',
+      createdAt: n.created_at,
+      shareType: n.sourceAnnId ? 'announcements' : 'news',
+      shareId: n.sourceAnnId || n.id,
+      onOpen: () => openNewsDetail(n),
+    })),
+  ].sort((x, y) => new Date(y.createdAt || 0).getTime() - new Date(x.createdAt || 0).getTime());
+
+  useEffect(() => {
+    if (featuredSliderItems.length <= 1 || tab !== 'home' || quickSearch.trim()) return;
+    const timer = window.setInterval(() => {
+      setHeroSlideIdx((prev) => (prev + 1) % featuredSliderItems.length);
+    }, 4500);
+    return () => window.clearInterval(timer);
+  }, [featuredSliderItems.length, tab, quickSearch]);
+
   const upcomingEvents = events.filter((ev) => {
     const info = parseEventInfo(ev);
     if (!info.evtDate) return true;
@@ -2203,7 +2334,6 @@ export default function App() {
   const currentFundBalance = totalCombinedThu - totalLedgerChi;
 
   const todayStr = new Date().toLocaleDateString('vi-VN', { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Ho_Chi_Minh' });
-  const galleryItems = publishedAnnouncements.filter(a => a.image_url);
   const culturalHouseMapSrc = buildCulturalHouseMapUrl(appSettings);
   const culturalHouseExternalUrl = buildCulturalHouseExternalUrl();
   const totalAlbumPhotosCount = photoAlbums.reduce((sum, al) => sum + normalizeAlbumPhotos(al.photos).length, 0);
@@ -2265,7 +2395,7 @@ export default function App() {
       { id: 'households', label: 'Hộ dân & Dân cư', icon: Shield, color: 'bg-indigo-50 text-indigo-700' },
       { id: 'lists', label: 'Danh sách mở rộng', icon: ListPlus, color: 'bg-purple-50 text-purple-700' },
       { id: 'qr', label: 'Mã QR & In ấn', icon: QrCode, color: 'bg-cyan-50 text-cyan-700' },
-      { id: 'settings', label: 'Cài đặt', icon: Settings, color: 'bg-orange-50 text-orange-700' },
+      { id: 'settings', label: 'Cài đặt & Phông nền', icon: Settings, color: 'bg-orange-50 text-orange-700' },
       { id: 'system', label: 'Sao lưu & Phiên bản', icon: RefreshCw, color: 'bg-lime-50 text-lime-700' },
     ];
 
@@ -2371,7 +2501,7 @@ export default function App() {
               <div className="bg-white p-6 rounded-2xl border shadow-sm space-y-2">
                 <h3 className="font-bold text-slate-800">Trạng thái bảo mật & Nâng cấp ({APP_VERSION})</h3>
                 <p className="text-sm text-emerald-700 flex items-center gap-2"><CheckCircle className="w-4 h-4 shrink-0" /> Đã kết nối cơ sở dữ liệu Supabase thời gian thực.</p>
-                <p className="text-sm text-emerald-700 flex items-center gap-2"><CheckCircle className="w-4 h-4 shrink-0" /> Tích hợp Thư viện ảnh cộng đồng (giới hạn {MAX_ALBUM_PHOTOS} ảnh/album) và link chia sẻ hiển thị ảnh trên Facebook/Zalo.</p>
+                <p className="text-sm text-emerald-700 flex items-center gap-2"><CheckCircle className="w-4 h-4 shrink-0" /> Tích hợp Thư viện ảnh cộng đồng (tối đa {MAX_ALBUM_PHOTOS} ảnh/album) có tự động gửi chuông báo khi đăng/thêm ảnh.</p>
               </div>
             </div>
           )}
@@ -2381,7 +2511,7 @@ export default function App() {
               <div>
                 <h1 className="text-2xl font-bold text-slate-800">Quản lý Thư viện ảnh Thôn An Sơn</h1>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Chỉ quản trị viên mới có quyền tạo album, tải ảnh lên, thêm hoặc bớt ảnh. Mỗi album giới hạn tối đa <strong>{MAX_ALBUM_PHOTOS} bức ảnh</strong>.
+                  Chỉ quản trị viên mới có quyền tạo album, tải ảnh lên, thêm hoặc bớt ảnh. Mỗi album giới hạn tối đa <strong>{MAX_ALBUM_PHOTOS} bức ảnh</strong> và tự động gửi thông báo khi đăng/thêm ảnh.
                 </p>
               </div>
 
@@ -2439,7 +2569,15 @@ export default function App() {
                   )}
                 </div>
 
-                <div className="flex justify-end">
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                  <label className="flex items-center gap-2 text-sm font-semibold text-emerald-800">
+                    <input
+                      type="checkbox"
+                      checked={sendPushOnAlbum}
+                      onChange={(e) => setSendPushOnAlbum(e.target.checked)}
+                    />
+                    Đẩy chuông báo tới điện thoại bà con khi đăng ảnh
+                  </label>
                   <button
                     disabled={savingAlbum}
                     className="bg-violet-700 hover:bg-violet-800 text-white px-6 py-2.5 rounded-xl font-semibold text-sm disabled:opacity-60 flex items-center gap-2"
@@ -2515,7 +2653,7 @@ export default function App() {
                             {!isFull && (
                               <label className="inline-flex cursor-pointer items-center gap-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 px-3 py-1.5 rounded-xl text-xs font-bold transition">
                                 <Plus className="w-3.5 h-3.5" />
-                                {isUploadingThis ? 'Đang tải...' : `Thêm ảnh (còn ${MAX_ALBUM_PHOTOS - photos.length})`}
+                                {isUploadingThis ? 'Đang tải & báo tin...' : `Thêm ảnh (còn ${MAX_ALBUM_PHOTOS - photos.length})`}
                                 <input
                                   type="file"
                                   multiple
@@ -3303,7 +3441,7 @@ export default function App() {
 
           {adminTab === 'settings' && (
             <div className="space-y-6">
-              <h1 className="text-2xl font-bold text-slate-800">Cài đặt hệ thống & Ghim Nhà văn hóa</h1>
+              <h1 className="text-2xl font-bold text-slate-800">Cài đặt hệ thống, Phông nền & Ghim Nhà văn hóa</h1>
               <form onSubmit={handleSaveSettings} className="bg-white p-6 rounded-2xl border shadow-sm space-y-5">
                 <div className="grid md:grid-cols-2 gap-4">
                   <div>
@@ -3324,6 +3462,44 @@ export default function App() {
                       className="w-full border px-4 py-2.5 rounded-xl text-sm"
                     />
                   </div>
+                </div>
+
+                {/* Ảnh phông nền phần đầu trang (Header Banner) */}
+                <div className="border-t pt-4 space-y-3">
+                  <h2 className="font-bold text-emerald-800 flex items-center gap-2">
+                    <ImageIcon className="w-4 h-4" /> Ảnh phông nền phần đầu trang (Header)
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Khi có ảnh phông nền, vùng đầu trang sẽ hiển thị ảnh quê hương phủ lớp xanh mờ để chữ trắng và các nút bấm luôn nổi bật.
+                  </p>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 px-4 py-2 text-xs font-bold text-emerald-800 transition">
+                      <Upload className="w-4 h-4" /> Tải ảnh phông nền mới
+                      <input type="file" accept=".jpg,.jpeg,.png,.webp,.gif,.heic,.heif" onChange={handleUploadHeaderBanner} className="hidden" />
+                    </label>
+                    {settingsForm.header_banner_url && (
+                      <button
+                        type="button"
+                        onClick={() => setSettingsForm({ ...settingsForm, header_banner_url: '' })}
+                        className="text-xs font-bold text-red-600 hover:underline"
+                      >
+                        Gỡ ảnh phông nền
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    value={settingsForm.header_banner_url}
+                    onChange={e => setSettingsForm({ ...settingsForm, header_banner_url: e.target.value })}
+                    placeholder="Dán đường dẫn ảnh phông nền (hoặc tải ảnh ở nút bên trên)..."
+                    className="w-full border px-4 py-2.5 rounded-xl text-sm"
+                  />
+                  {settingsForm.header_banner_url && (
+                    <img
+                      src={settingsForm.header_banner_url}
+                      alt="Xem trước phông nền đầu trang"
+                      className="w-full max-h-40 object-cover rounded-xl border border-slate-200"
+                    />
+                  )}
                 </div>
 
                 <div className="border-t pt-4 space-y-4">
@@ -3748,7 +3924,7 @@ export default function App() {
                 <div className="flex items-center justify-between">
                   <div>
                     <div className="font-bold text-lg">Phiên bản hiện tại: {APP_VERSION}</div>
-                    <p className="text-sm text-slate-500">Bổ sung Trang chủ thông minh tách riêng, Thư viện ảnh cộng đồng (tối đa {MAX_ALBUM_PHOTOS} ảnh/album) và sửa chia sẻ link hiển thị ảnh bìa trên Facebook/Zalo.</p>
+                    <p className="text-sm text-slate-500">Đầu trang có phông nền ảnh, thanh tab trên thanh xanh (có mục Thông báo & Trang chủ), băng chuyền bài viết lướt nhau, Thư viện ảnh (tối đa {MAX_ALBUM_PHOTOS} ảnh/album) có đẩy chuông báo, và chia sẻ link hiển thị ảnh trên Facebook/Zalo.</p>
                   </div>
                   <button onClick={() => window.location.reload()} className="bg-slate-100 hover:bg-slate-200 px-4 py-2 rounded-xl text-sm font-medium flex items-center gap-2"><RefreshCw className="w-4 h-4" /> Kiểm tra cập nhật</button>
                 </div>
@@ -3765,44 +3941,15 @@ export default function App() {
     );
   }
 
-  // ==================== SMART PUBLIC RESIDENT VIEW ====================
-  const smartHubs = [
-    {
-      id: 'feed',
-      sub: 'all',
-      label: 'Tin & Lịch',
-      desc: `${publishedAnnouncements.length + allPublishedNews.length} tin • ${upcomingEvents.length} lịch`,
-      icon: Newspaper,
-      iconColor: 'text-emerald-700',
-      bgColor: 'bg-emerald-50',
-    },
-    {
-      id: 'albums',
-      sub: '',
-      label: 'Thư viện ảnh',
-      desc: `${photoAlbums.length} album • ${totalAlbumPhotosCount} ảnh`,
-      icon: Images,
-      iconColor: 'text-violet-700',
-      bgColor: 'bg-violet-50',
-    },
-    {
-      id: 'finance',
-      sub: 'donations',
-      label: 'Ủng hộ & Quỹ',
-      desc: `${donationItems.length} lượt • Minh bạch`,
-      icon: HeartHandshake,
-      iconColor: 'text-rose-600',
-      bgColor: 'bg-rose-50',
-    },
-    {
-      id: 'directory',
-      sub: 'officials',
-      label: 'Danh bạ & Bản đồ',
-      desc: `${officials.length} cán bộ • Nhà VH`,
-      icon: Compass,
-      iconColor: 'text-sky-700',
-      bgColor: 'bg-sky-50',
-    },
+  // ==================== SMART PUBLIC RESIDENT VIEW (v1.8.0) ====================
+  const topNavTabs = [
+    { id: 'home', label: 'Trang chủ' },
+    { id: 'announcements', label: `Thông báo (${publishedAnnouncements.length})` },
+    { id: 'feed', label: 'Tin & Lịch' },
+    { id: 'albums', label: 'Thư viện ảnh' },
+    { id: 'finance', label: 'Ủng hộ & Quỹ' },
+    { id: 'directory', label: 'Danh bạ' },
+    { id: 'voice', label: 'Gửi ý kiến' },
   ];
 
   const qLower = quickSearch.trim().toLowerCase();
@@ -3832,8 +3979,6 @@ export default function App() {
     matchedEvents.length +
     matchedDonations.length;
 
-  const upcomingEvent = upcomingEvents[0] || null;
-
   const filteredDonationsPublic = donationItems.filter((d) =>
     `${d.name} ${d.role_or_group} ${d.detail} ${d.in_kind}`.toLowerCase().includes(searchFinance.toLowerCase())
   );
@@ -3848,12 +3993,16 @@ export default function App() {
     return list.slice(start, start + size);
   };
 
-  const pagedHomeAnnouncements = paginateSlice(publishedAnnouncements, homeAnnPage, 3);
+  const pagedHomeLatestFeed = paginateSlice(combinedLatestFeed, homeFeedPage, PUBLIC_PAGE_SIZE);
+  const pagedAnnouncementsTab = paginateSlice(publishedAnnouncements, annTabPage, PUBLIC_PAGE_SIZE);
   const pagedFeedAnnouncements = paginateSlice(publishedAnnouncements, feedAnnPage, PUBLIC_PAGE_SIZE);
   const pagedFeedNews = paginateSlice(allPublishedNews, feedNewsPage, PUBLIC_PAGE_SIZE);
   const pagedAlbums = paginateSlice(photoAlbums, albumsPage, PUBLIC_PAGE_SIZE);
   const pagedDonationsPublic = paginateSlice(filteredDonationsPublic, financeDonPage, PUBLIC_PAGE_SIZE);
   const pagedLedgerPublic = paginateSlice(filteredLedgerPublic, financeLedgerPage, PUBLIC_PAGE_SIZE);
+
+  const activeHeroSlide = featuredSliderItems[heroSlideIdx] || null;
+  const hasBannerBg = Boolean(appSettings.header_banner_url);
 
   return (
     <div className="min-h-screen bg-[#f3f6f4] pb-24">
@@ -3881,16 +4030,50 @@ export default function App() {
         </div>
       )}
 
-      <header className="bg-gradient-to-br from-emerald-700 via-emerald-600 to-teal-700 text-white rounded-b-3xl shadow-md">
-        <div className="max-w-2xl mx-auto px-4 pt-3.5 pb-5">
-          <div className="flex justify-between items-center mb-3">
-            <span className="text-[11px] bg-white/15 backdrop-blur-sm px-3 py-1 rounded-full capitalize font-medium">{todayStr}</span>
-            <div className="flex flex-wrap items-center justify-end gap-1">
+      {/* ==================== ĐẦU TRANG CÓ PHÔNG NỀN ẢNH & THANH TAB TRÊN NỀN XANH ==================== */}
+      <header className="relative overflow-hidden bg-gradient-to-br from-emerald-800 via-emerald-700 to-teal-800 text-white rounded-b-3xl shadow-md">
+        {hasBannerBg && (
+          <>
+            <img
+              src={appSettings.header_banner_url}
+              alt=""
+              aria-hidden="true"
+              className="absolute inset-0 w-full h-full object-cover opacity-45 pointer-events-none"
+            />
+            <div className="absolute inset-0 bg-gradient-to-b from-emerald-950/65 via-emerald-800/75 to-teal-900/85 pointer-events-none" />
+          </>
+        )}
+
+        <div className="relative z-10 max-w-2xl mx-auto px-4 pt-3 pb-3.5 space-y-3">
+          {/* Hàng trên cùng: Logo + Tên thôn ngang hàng cụm nút tiện ích */}
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={goHomePublic}
+              className="flex items-center gap-2.5 text-left min-w-0 group cursor-pointer active:scale-[0.99] transition"
+              title="Bấm vào logo để quay về Trang chủ"
+            >
+              <img
+                src="/logo.png"
+                alt="Logo Thôn An Sơn"
+                className="w-11 h-11 rounded-full shadow-md bg-white p-0.5 shrink-0"
+              />
+              <div className="min-w-0">
+                <div className="text-base sm:text-lg font-extrabold tracking-tight leading-tight truncate">
+                  {appSettings.village_name}
+                </div>
+                <div className="text-[11px] text-emerald-100 font-medium truncate">
+                  {appSettings.subtitle}
+                </div>
+              </div>
+            </button>
+
+            <div className="flex items-center gap-1 shrink-0">
               <button
                 type="button"
                 onClick={requestNotification}
                 aria-label={pushSubscribed ? 'Thông báo đang bật' : 'Bật thông báo'}
-                className={`w-10 h-10 shrink-0 inline-flex items-center justify-center rounded-xl transition ${
+                className={`w-9 h-9 inline-flex items-center justify-center rounded-xl transition ${
                   pushSubscribed ? 'bg-white/20 text-white' : 'bg-amber-400 text-emerald-950 hover:bg-amber-300'
                 }`}
                 title={pushSubscribed ? 'Thông báo đang bật' : 'Bật thông báo'}
@@ -3902,7 +4085,7 @@ export default function App() {
                 onClick={() => setLargeText(value => !value)}
                 aria-pressed={largeText}
                 aria-label={largeText ? 'Chuyển về cỡ chữ thường' : 'Tăng cỡ chữ'}
-                className={`w-10 h-10 shrink-0 inline-flex items-center justify-center rounded-xl text-sm font-extrabold transition ${largeText ? 'bg-white text-emerald-800' : 'bg-white/15 hover:bg-white/25 text-white'}`}
+                className={`w-9 h-9 inline-flex items-center justify-center rounded-xl text-xs font-extrabold transition ${largeText ? 'bg-white text-emerald-800' : 'bg-white/15 hover:bg-white/25 text-white'}`}
                 title={largeText ? 'Chuyển về cỡ chữ thường' : 'Tăng cỡ chữ để dễ đọc hơn'}
               >
                 {largeText ? 'A−' : 'A+'}
@@ -3910,41 +4093,41 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleManualRefresh}
-                className="w-10 h-10 shrink-0 inline-flex items-center justify-center bg-white/15 hover:bg-white/25 rounded-xl transition"
+                className="w-9 h-9 inline-flex items-center justify-center bg-white/15 hover:bg-white/25 rounded-xl transition"
                 aria-label="Làm mới tin"
                 title="Làm mới tin"
               >
                 <RefreshCw className={`w-4 h-4 ${isRefreshing ? 'animate-spin' : ''}`} />
               </button>
-              <button type="button" onClick={() => setShowQRModal(true)} className="w-10 h-10 shrink-0 inline-flex items-center justify-center bg-white/15 hover:bg-white/25 rounded-xl transition" aria-label="Mã QR chia sẻ" title="Mã QR chia sẻ">
+              <button
+                type="button"
+                onClick={() => setShowQRModal(true)}
+                className="w-9 h-9 inline-flex items-center justify-center bg-white/15 hover:bg-white/25 rounded-xl transition"
+                aria-label="Mã QR chia sẻ"
+                title="Mã QR chia sẻ"
+              >
                 <QrCode className="w-4 h-4" />
               </button>
-              <button type="button" onClick={() => setMode('admin')} className="w-10 h-10 shrink-0 inline-flex items-center justify-center bg-white/15 hover:bg-white/25 rounded-xl transition" aria-label="Quản trị" title="Quản trị">
+              <button
+                type="button"
+                onClick={() => setMode('admin')}
+                className="w-9 h-9 inline-flex items-center justify-center bg-white/15 hover:bg-white/25 rounded-xl transition"
+                aria-label="Quản trị"
+                title="Quản trị"
+              >
                 <Lock className="w-4 h-4" />
               </button>
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={goHomePublic}
-            className="flex items-center gap-3 text-left group cursor-pointer active:scale-[0.99] transition"
-            title="Bấm vào logo để quay về Trang chủ"
-          >
-            <img src="/logo.png" alt="Logo Thôn An Sơn" className="w-12 h-12 rounded-full shadow-md bg-white p-0.5 group-hover:bg-white/90 transition" />
-            <div>
-              <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight leading-tight">{appSettings.village_name}</h1>
-              <p className="text-xs text-emerald-100 font-medium">{appSettings.subtitle}</p>
-            </div>
-          </button>
-
-          <div className="relative mt-3.5">
-            <Search className="w-4 h-4 text-emerald-700 absolute left-3.5 top-3" />
+          {/* Ô tìm kiếm nhanh */}
+          <div className="relative">
+            <Search className="w-4 h-4 text-emerald-700 absolute left-3.5 top-2.5" />
             <input
               value={quickSearch}
               onChange={(e) => setQuickSearch(e.target.value)}
               placeholder="Tìm thông báo, tin tức, album ảnh, cán bộ, người ủng hộ..."
-              className="w-full bg-white text-slate-800 placeholder-slate-400 pl-10 pr-9 py-2.5 rounded-2xl text-xs sm:text-sm shadow-sm outline-none focus:ring-2 focus:ring-emerald-300"
+              className="w-full bg-white text-slate-800 placeholder-slate-400 pl-9 pr-9 py-2 rounded-2xl text-xs sm:text-sm shadow-sm outline-none focus:ring-2 focus:ring-emerald-300"
             />
             {quickSearch && (
               <button
@@ -3956,6 +4139,30 @@ export default function App() {
               </button>
             )}
           </div>
+
+          {/* Dải tab điều hướng đặt ngay trên thanh xanh */}
+          <nav
+            aria-label="Danh mục chính"
+            className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar"
+          >
+            {topNavTabs.map((item) => {
+              const isActive = tab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => navigatePublic(item.id)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-extrabold whitespace-nowrap transition ${
+                    isActive
+                      ? 'bg-white text-emerald-900 shadow-sm'
+                      : 'bg-white/15 hover:bg-white/25 text-white'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
+          </nav>
         </div>
       </header>
 
@@ -4063,243 +4270,264 @@ export default function App() {
           </section>
         ) : (
           <>
-            {/* ==================== TAB 1: TRANG CHỦ THÔNG MINH ==================== */}
+            {/* ==================== TAB 1: TRANG CHỦ (BĂNG CHUYỀN NỔI BẬT + TIN TỨC - THÔNG BÁO MỚI NHẤT) ==================== */}
             {tab === 'home' && (
               <div className="space-y-4">
-                {/* Banner chào mừng & lối tắt Danh bạ / Gửi ý kiến */}
-                <div className="bg-white rounded-2xl p-4 border border-emerald-100 shadow-sm flex items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-700">
-                      Cổng thông tin điện tử cộng đồng
-                    </div>
-                    <p className="text-xs sm:text-sm text-slate-600 mt-0.5 line-clamp-2">
-                      {appSettings.public_notice}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => navigatePublic('voice', 'feedback')}
-                    className="bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold px-3.5 py-2.5 rounded-xl shrink-0 shadow-sm transition"
-                  >
-                    Gửi ý kiến
-                  </button>
-                </div>
-
-                {/* Cụm 4 ô chức năng thông minh */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                  {smartHubs.map((hub) => {
-                    const Icon = hub.icon;
-                    return (
-                      <button
-                        key={hub.id}
-                        type="button"
-                        onClick={() => navigatePublic(hub.id, hub.sub)}
-                        className="bg-white rounded-2xl p-3 border border-slate-100 hover:border-emerald-300 shadow-sm active:scale-[0.98] flex items-center sm:flex-col sm:items-start gap-2.5 text-left transition"
-                      >
-                        <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${hub.bgColor}`}>
-                          <Icon className={`w-5 h-5 ${hub.iconColor}`} />
-                        </div>
-                        <div className="min-w-0">
-                          <div className="text-xs sm:text-sm font-extrabold text-slate-800 truncate">{hub.label}</div>
-                          <div className="text-[11px] text-slate-500 truncate">{hub.desc}</div>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {/* Lịch thôn sắp tới */}
-                {upcomingEvent && (
-                  <button
-                    type="button"
-                    onClick={() => navigatePublic('feed', 'events')}
-                    className="w-full bg-sky-50/90 hover:bg-sky-100/70 border border-sky-200 rounded-2xl p-3.5 text-left flex items-center justify-between gap-3 transition"
-                  >
-                    <div className="min-w-0">
-                      <div className="text-[11px] font-extrabold uppercase text-sky-800 flex items-center gap-1">
-                        <Calendar className="w-3.5 h-3.5" /> Lịch thôn sắp tới
-                      </div>
-                      <div className="font-bold text-slate-800 text-xs sm:text-sm truncate mt-0.5">{upcomingEvent.title}</div>
-                      <div className="text-[11px] text-slate-600 truncate">{upcomingEvent.event_date} • {upcomingEvent.event_time} • {upcomingEvent.location}</div>
-                    </div>
-                    <ChevronRight className="w-4 h-4 text-sky-700 shrink-0" />
-                  </button>
-                )}
-
-                {/* Kệ Thư viện ảnh ngay trên Trang chủ để người dân xem và lướt */}
-                <section className="bg-white p-4 rounded-2xl border border-violet-100 shadow-sm space-y-3">
-                  <div className="flex items-center justify-between">
-                    <h2 className="text-xs font-extrabold uppercase tracking-wider text-violet-800 flex items-center gap-1.5">
-                      <Images className="w-4 h-4 text-violet-600" /> Thư viện ảnh hoạt động thôn ({photoAlbums.length})
+                {/* Băng chuyền (Slider) bài viết nổi bật chuyển động lướt nhau */}
+                <section className="space-y-2">
+                  <div className="flex items-center justify-between px-1">
+                    <h2 className="text-xs font-extrabold uppercase tracking-wider text-emerald-900 flex items-center gap-1.5">
+                      <Sparkles className="w-4 h-4 text-amber-500" /> TIN NỔI BẬT
                     </h2>
-                    <button
-                      type="button"
-                      onClick={() => navigatePublic('albums')}
-                      className="text-xs font-bold text-violet-700 flex items-center hover:underline"
-                    >
-                      Xem tất cả <ChevronRight className="w-4 h-4" />
-                    </button>
+                    <span className="text-[11px] text-slate-400">{todayStr}</span>
                   </div>
 
-                  {photoAlbums.length === 0 ? (
-                    <p className="text-xs text-slate-500 py-2">
-                      Ban quản lý thôn sẽ sớm đăng tải hình ảnh các hoạt động cộng đồng tại đây.
-                    </p>
-                  ) : (
-                    <div className="flex gap-3 overflow-x-auto pb-1 snap-x">
-                      {photoAlbums.slice(0, 6).map((album) => {
-                        const photos = normalizeAlbumPhotos(album.photos);
-                        const cover = photos[0]?.url || '/logo.png';
-                        return (
-                          <button
-                            key={album.id}
-                            type="button"
-                            onClick={() => openAlbumViewer(album, 0)}
-                            className="w-44 sm:w-48 shrink-0 snap-start rounded-2xl border border-slate-100 hover:border-violet-300 bg-slate-50 overflow-hidden text-left group transition"
-                          >
-                            <div className="relative h-28 bg-slate-200 overflow-hidden">
-                              <img
-                                src={cover}
-                                alt={album.title}
-                                className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
-                              />
-                              <span className="absolute bottom-1.5 right-1.5 bg-black/70 text-white text-[10px] font-bold px-2 py-0.5 rounded-full">
-                                {photos.length} ảnh
-                              </span>
-                            </div>
-                            <div className="p-2.5">
-                              <div className="font-bold text-xs text-slate-800 line-clamp-2 leading-snug group-hover:text-violet-800">
-                                {album.title}
+                  {activeHeroSlide ? (
+                    <div
+                      className="relative rounded-3xl overflow-hidden shadow-md bg-slate-900 border border-slate-200 select-none cursor-pointer"
+                      onClick={() => activeHeroSlide.onOpen()}
+                      onTouchStart={(e) => {
+                        if (e.touches.length === 1) heroSwipeStartXRef.current = e.touches[0].clientX;
+                      }}
+                      onTouchEnd={(e) => {
+                        if (!heroSwipeStartXRef.current) return;
+                        const endX = e.changedTouches?.[0]?.clientX || 0;
+                        const diff = endX - heroSwipeStartXRef.current;
+                        heroSwipeStartXRef.current = 0;
+                        if (Math.abs(diff) > 40 && featuredSliderItems.length > 1) {
+                          setHeroSlideIdx((prev) =>
+                            diff < 0
+                              ? (prev + 1) % featuredSliderItems.length
+                              : (prev - 1 + featuredSliderItems.length) % featuredSliderItems.length
+                          );
+                        }
+                      }}
+                    >
+                      <div className="relative h-52 sm:h-60 w-full">
+                        <img
+                          src={activeHeroSlide.imageUrl}
+                          alt={activeHeroSlide.title}
+                          className="w-full h-full object-cover transition-all duration-500"
+                        />
+                        <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/35 to-transparent" />
+
+                        {featuredSliderItems.length > 1 && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setHeroSlideIdx((prev) => (prev - 1 + featuredSliderItems.length) % featuredSliderItems.length);
+                              }}
+                              aria-label="Bài trước"
+                              className="absolute left-2.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-black/45 hover:bg-black/70 text-white flex items-center justify-center"
+                            >
+                              <ChevronLeft className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setHeroSlideIdx((prev) => (prev + 1) % featuredSliderItems.length);
+                              }}
+                              aria-label="Bài tiếp theo"
+                              className="absolute right-2.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-black/45 hover:bg-black/70 text-white flex items-center justify-center"
+                            >
+                              <ChevronRight className="w-4 h-4" />
+                            </button>
+                          </>
+                        )}
+
+                        <div className="absolute inset-x-0 bottom-0 p-4 text-white space-y-2">
+                          <div className="flex items-center gap-2">
+                            <span className="bg-amber-400 text-emerald-950 text-[11px] font-extrabold px-2.5 py-0.5 rounded-full">
+                              {activeHeroSlide.badge}
+                            </span>
+                            <span className="text-[11px] text-white/80">
+                              {activeHeroSlide.createdAt ? new Date(activeHeroSlide.createdAt).toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' }) : ''}
+                            </span>
+                          </div>
+                          <h3 className="font-extrabold text-base sm:text-lg leading-snug line-clamp-2">
+                            {activeHeroSlide.title}
+                          </h3>
+                          <div className="flex items-center justify-between gap-2 pt-0.5">
+                            <span className="inline-flex items-center gap-1 bg-white text-emerald-900 text-xs font-extrabold px-3.5 py-1.5 rounded-xl shadow">
+                              <BookOpen className="w-3.5 h-3.5" /> Xem chi tiết
+                            </span>
+                            {featuredSliderItems.length > 1 && (
+                              <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+                                {featuredSliderItems.map((sl, idx) => (
+                                  <button
+                                    key={sl.key}
+                                    type="button"
+                                    onClick={() => setHeroSlideIdx(idx)}
+                                    aria-label={`Slide ${idx + 1}`}
+                                    className={`h-2 rounded-full transition-all ${
+                                      idx === heroSlideIdx ? 'w-5 bg-white' : 'w-2 bg-white/50'
+                                    }`}
+                                  />
+                                ))}
                               </div>
-                            </div>
-                          </button>
-                        );
-                      })}
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="bg-white p-5 rounded-2xl border border-slate-100 text-center text-sm text-slate-500">
+                      {loading ? 'Đang tải bài viết nổi bật...' : 'Chào mừng bà con đến với cổng thông tin ' + appSettings.village_name}
                     </div>
                   )}
                 </section>
 
-                {/* Điểm tin Thông báo mới nhất trên Trang chủ */}
-                <section className="space-y-3">
-                  <div className="flex justify-between items-center px-1">
-                    <h2 className="text-xs font-extrabold uppercase tracking-wider text-emerald-800 flex items-center gap-1.5">
-                      <Sparkles className="w-4 h-4 text-amber-500" /> Thông báo mới nhất ({publishedAnnouncements.length})
+                {/* Danh sách Tin tức - Thông báo mới nhất sát ngay bên dưới */}
+                <section className="bg-white p-4 rounded-2xl border border-slate-100 shadow-sm space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-xs sm:text-sm font-extrabold uppercase tracking-wider text-slate-800 flex items-center gap-1.5">
+                      <Newspaper className="w-4 h-4 text-emerald-700" /> TIN TỨC – THÔNG BÁO MỚI NHẤT
                     </h2>
                     <button
+                      type="button"
                       onClick={() => navigatePublic('feed', 'all')}
-                      className="text-xs text-emerald-700 font-bold flex items-center hover:underline"
+                      className="text-xs font-bold text-emerald-700 flex items-center hover:underline"
                     >
-                      Xem tất cả tin <ChevronRight className="w-4 h-4" />
+                      Tất cả <ChevronRight className="w-4 h-4" />
                     </button>
                   </div>
 
                   {loading ? (
-                    <div className="bg-white p-5 rounded-2xl border border-slate-100 text-sm text-slate-500 text-center">Đang tải thông tin thôn...</div>
-                  ) : publishedAnnouncements.length === 0 && allPublishedNews.length === 0 ? (
-                    <div className="bg-white p-5 rounded-2xl border border-slate-100 text-center space-y-2">
-                      <p className="text-sm font-semibold text-slate-700">Chào mừng bà con đến với cổng thông tin {appSettings.village_name}</p>
-                      <p className="text-xs text-slate-500">Chưa có thông báo mới. Ban thôn sẽ cập nhật kịp thời tại đây.</p>
-                    </div>
+                    <p className="text-xs text-slate-500 py-2">Đang tải danh sách tin mới...</p>
+                  ) : combinedLatestFeed.length === 0 ? (
+                    <p className="text-xs text-slate-500 py-2">Chưa có tin tức hoặc thông báo mới.</p>
                   ) : (
-                    <>
-                      {pagedHomeAnnouncements.map((a) => (
-                        <div key={a.id} className="bg-white p-4 rounded-2xl border-l-4 border-l-emerald-600 border border-slate-100 shadow-sm space-y-2">
-                          <div className="flex items-center gap-2">
-                            {a.is_pinned && <span className="text-[11px] bg-amber-100 text-amber-800 px-2 py-0.5 rounded-full font-bold">📌 Ghim</span>}
-                            {a.priority === 'urgent' && <span className="text-[11px] bg-red-100 text-red-700 px-2 py-0.5 rounded-full font-bold">Khẩn cấp</span>}
-                            <span className="text-xs font-bold text-emerald-700">Thông báo thôn</span>
-                            <span className="text-[11px] text-slate-400 ml-auto">{new Date(a.created_at).toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}</span>
-                          </div>
-                          <h3
-                            onClick={() => openAnnouncementDetail(a)}
-                            className="font-bold text-slate-800 text-base leading-snug cursor-pointer hover:text-emerald-700"
-                          >
-                            {a.title}
-                          </h3>
-                          <p
-                            onClick={() => openAnnouncementDetail(a)}
-                            className="text-sm text-slate-600 line-clamp-3 whitespace-pre-line cursor-pointer"
-                          >
-                            {a.cleanContent}
-                          </p>
-                          {a.image_url && (
-                            <button type="button" onClick={() => openAnnouncementDetail(a)} className="block w-full pt-1 text-left">
-                              <img src={a.image_url} alt={a.title} className="w-full max-h-64 object-contain rounded-xl border border-slate-100 bg-slate-50" />
-                            </button>
+                    <div className="space-y-3">
+                      {pagedHomeLatestFeed.map((item) => (
+                        <div
+                          key={item.key}
+                          onClick={() => item.onOpen()}
+                          className="flex items-start gap-3 p-2.5 rounded-2xl border border-slate-100 hover:border-emerald-200 hover:bg-emerald-50/30 transition cursor-pointer"
+                        >
+                          {item.imageUrl && (
+                            <img
+                              src={item.imageUrl}
+                              alt={item.title}
+                              className="w-20 h-16 sm:w-24 sm:h-20 rounded-xl object-cover shrink-0 border border-slate-100 bg-slate-50"
+                            />
                           )}
-                          <div className="pt-1 flex items-center justify-between gap-2">
-                            <button
-                              type="button"
-                              onClick={() => openAnnouncementDetail(a)}
-                              className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-800 bg-emerald-50/80 hover:bg-emerald-100 px-3 py-1.5 rounded-xl transition"
-                            >
-                              <BookOpen className="w-3.5 h-3.5" /> Đọc chi tiết
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleCopyPostLink('announcements', a)}
-                              className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 px-3 py-1.5 rounded-xl transition"
-                            >
-                              {copiedKey === `announcements-${a.id}` ? <Check className="w-3.5 h-3.5 text-emerald-700" /> : <Copy className="w-3.5 h-3.5" />}
-                              {copiedKey === `announcements-${a.id}` ? 'Đã sao chép' : 'Chia sẻ FB/Zalo'}
-                            </button>
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex items-center gap-2">
+                              <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${item.badgeClass}`}>
+                                {item.badge}
+                              </span>
+                              <span className="text-[11px] text-slate-400">
+                                {item.createdAt ? new Date(item.createdAt).toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' }) : ''}
+                              </span>
+                            </div>
+                            <h3 className="font-bold text-sm text-slate-800 line-clamp-2 leading-snug">
+                              {item.title}
+                            </h3>
+                            <p className="text-xs text-slate-500 line-clamp-2">
+                              {item.summary}
+                            </p>
                           </div>
                         </div>
                       ))}
 
-                      {allPublishedNews[0] && (
-                        <div className="bg-white p-4 rounded-2xl border-l-4 border-l-teal-500 border border-slate-100 shadow-sm space-y-2">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-[11px] bg-teal-50 text-teal-800 px-2.5 py-0.5 rounded-full font-bold">{allPublishedNews[0].category}</span>
-                            <span className="text-[11px] text-slate-400">{new Date(allPublishedNews[0].created_at).toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}</span>
-                          </div>
-                          <h3
-                            onClick={() => openNewsDetail(allPublishedNews[0])}
-                            className="font-bold text-slate-800 text-base leading-snug cursor-pointer hover:text-emerald-700"
-                          >
-                            {allPublishedNews[0].title}
-                          </h3>
-                          <p
-                            onClick={() => openNewsDetail(allPublishedNews[0])}
-                            className="text-sm text-slate-600 line-clamp-2 whitespace-pre-line cursor-pointer"
-                          >
-                            {allPublishedNews[0].content}
-                          </p>
-                          {allPublishedNews[0].image_url && (
-                            <button type="button" onClick={() => openNewsDetail(allPublishedNews[0])} className="block w-full text-left">
-                              <img src={allPublishedNews[0].image_url} alt={allPublishedNews[0].title} className="w-full max-h-48 object-contain rounded-xl border border-slate-100 bg-slate-50" />
-                            </button>
-                          )}
-                          <div className="pt-1 flex items-center justify-between gap-2">
-                            <button
-                              type="button"
-                              onClick={() => openNewsDetail(allPublishedNews[0])}
-                              className="inline-flex items-center gap-1.5 text-xs font-bold text-teal-800 bg-teal-50 hover:bg-teal-100 px-3 py-1.5 rounded-xl transition"
-                            >
-                              <BookOpen className="w-3.5 h-3.5" /> Đọc chi tiết
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handleCopyPostLink(
-                                  allPublishedNews[0].sourceAnnId ? 'announcements' : 'news',
-                                  { ...allPublishedNews[0], id: allPublishedNews[0].sourceAnnId || allPublishedNews[0].id }
-                                )
-                              }
-                              className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 px-3 py-1.5 rounded-xl transition"
-                            >
-                              <Copy className="w-3.5 h-3.5" /> Chia sẻ FB/Zalo
-                            </button>
-                          </div>
-                        </div>
-                      )}
-                    </>
+                      <PaginationControls
+                        currentPage={homeFeedPage}
+                        totalItems={combinedLatestFeed.length}
+                        pageSize={PUBLIC_PAGE_SIZE}
+                        onPageChange={setHomeFeedPage}
+                      />
+                    </div>
                   )}
                 </section>
               </div>
             )}
 
-            {/* ==================== TAB 2: THƯ VIỆN ẢNH (NGƯỜI DÂN CHỈ XEM & LƯỚT) ==================== */}
+            {/* ==================== TAB 2: THÔNG BÁO THÔN ==================== */}
+            {tab === 'announcements' && (
+              <div className="space-y-4">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-xl font-bold text-slate-800">Thông báo {appSettings.village_name}</h2>
+                  <span className="text-xs font-bold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-full">
+                    {publishedAnnouncements.length} thông báo
+                  </span>
+                </div>
+
+                {publishedAnnouncements.length === 0 ? (
+                  <div className="bg-white p-6 rounded-2xl border border-slate-100 text-center text-sm text-slate-500">
+                    Chưa có thông báo nào được đăng tải.
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {pagedAnnouncementsTab.map((a) => {
+                      const postKey = `announcements-${a.id}`;
+                      const isHighlighted = highlightedPost === postKey;
+                      return (
+                        <div
+                          key={a.id}
+                          id={`post-${postKey}`}
+                          className={`bg-white p-5 rounded-2xl border shadow-sm space-y-2 transition ${
+                            isHighlighted ? 'ring-2 ring-emerald-500 border-emerald-400' : 'border-slate-100'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2 text-xs text-slate-400">
+                            {a.is_pinned && <span className="bg-amber-100 text-amber-800 px-2 py-0.5 rounded-full font-bold">📌 Ghim</span>}
+                            {a.priority === 'urgent' && <span className="bg-red-100 text-red-700 px-2 py-0.5 rounded-full font-bold">Khẩn cấp</span>}
+                            <span className="font-bold text-emerald-700">Thông báo thôn</span>
+                            <span className="ml-auto">{new Date(a.created_at).toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}</span>
+                          </div>
+                          <h3
+                            onClick={() => openAnnouncementDetail(a)}
+                            className="font-bold text-lg text-slate-800 cursor-pointer hover:text-emerald-700"
+                          >
+                            {a.title}
+                          </h3>
+                          <p
+                            onClick={() => openAnnouncementDetail(a)}
+                            className="text-slate-600 whitespace-pre-line text-sm line-clamp-4 cursor-pointer"
+                          >
+                            {a.cleanContent}
+                          </p>
+                          {a.image_url && (
+                            <button type="button" onClick={() => openAnnouncementDetail(a)} className="block w-full pt-1 text-left">
+                              <img src={a.image_url} alt={a.title} className="w-full max-h-96 object-contain rounded-xl border border-slate-100 bg-slate-50" />
+                            </button>
+                          )}
+                          <div className="pt-2 flex items-center justify-between gap-2">
+                            <button
+                              type="button"
+                              onClick={() => openAnnouncementDetail(a)}
+                              className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 px-3.5 py-2 rounded-xl transition"
+                            >
+                              <BookOpen className="w-4 h-4" /> Đọc chi tiết
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleCopyPostLink('announcements', a)}
+                              className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 px-3.5 py-2 rounded-xl transition"
+                            >
+                              {copiedKey === postKey ? <Check className="w-4 h-4 text-emerald-700" /> : <Copy className="w-4 h-4" />}
+                              {copiedKey === postKey ? 'Đã sao chép link' : 'Chia sẻ FB/Zalo'}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+
+                    <PaginationControls
+                      currentPage={annTabPage}
+                      totalItems={publishedAnnouncements.length}
+                      pageSize={PUBLIC_PAGE_SIZE}
+                      onPageChange={setAnnTabPage}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* ==================== TAB 3: THƯ VIỆN ẢNH (NGƯỜI DÂN CHỈ XEM & LƯỚT) ==================== */}
             {tab === 'albums' && (
               <div className="space-y-4">
                 <div>
@@ -4405,11 +4633,11 @@ export default function App() {
               </div>
             )}
 
-            {/* ==================== TAB 3: BẢNG TIN & LỊCH THÔN ==================== */}
+            {/* ==================== TAB 4: BẢNG TIN & LỊCH THÔN ==================== */}
             {tab === 'feed' && (
               <div className="space-y-4">
                 <div className="flex items-center justify-between">
-                  <h2 className="text-xl font-bold text-slate-800">Bảng tin & Lịch {appSettings.village_name}</h2>
+                  <h2 className="text-xl font-bold text-slate-800">Tin & Lịch {appSettings.village_name}</h2>
                 </div>
 
                 <div className="flex gap-1.5 overflow-x-auto bg-white p-1.5 rounded-2xl border border-slate-100 shadow-sm">
@@ -4418,7 +4646,6 @@ export default function App() {
                     { id: 'announcements', label: `Thông báo (${publishedAnnouncements.length})` },
                     { id: 'news', label: `Tin tức (${allPublishedNews.length})` },
                     { id: 'events', label: `Lịch thôn (${upcomingEvents.length})` },
-                    { id: 'gallery', label: `Ảnh TB (${galleryItems.length})` },
                   ].map((f) => (
                     <button
                       key={f.id}
@@ -4622,37 +4849,10 @@ export default function App() {
                     })}
                   </div>
                 )}
-
-                {feedSubTab === 'gallery' && (
-                  <div>
-                    {galleryItems.length === 0 ? (
-                      <div className="bg-white p-6 rounded-2xl border border-slate-100 text-center text-sm text-slate-500">
-                        Chưa có hình ảnh nào đính kèm thông báo. Mời bà con xem thêm tại mục <strong>Thư viện ảnh</strong>.
-                      </div>
-                    ) : (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                        {galleryItems.map((item) => (
-                          <button
-                            key={item.id}
-                            type="button"
-                            onClick={() => openAnnouncementDetail(item)}
-                            className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden group text-left"
-                          >
-                            <img src={item.image_url} alt={item.title} className="w-full h-52 object-cover group-hover:scale-[1.02] transition" />
-                            <div className="p-3">
-                              <div className="font-bold text-sm text-slate-800 line-clamp-1">{item.title}</div>
-                              <div className="text-[11px] text-slate-400 mt-0.5">{new Date(item.created_at).toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}</div>
-                            </div>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
               </div>
             )}
 
-            {/* ==================== TAB 4: CÔNG KHAI ỦNG HỘ & QUỸ ==================== */}
+            {/* ==================== TAB 5: CÔNG KHAI ỦNG HỘ & QUỸ ==================== */}
             {tab === 'finance' && (
               <div className="space-y-4">
                 <div>
@@ -4812,7 +5012,7 @@ export default function App() {
               </div>
             )}
 
-            {/* ==================== TAB 5: DANH BẠ, BẢN ĐỒ & MÃ QR ==================== */}
+            {/* ==================== TAB 6: DANH BẠ, BẢN ĐỒ & MÃ QR ==================== */}
             {tab === 'directory' && (
               <div className="space-y-4">
                 <h2 className="text-xl font-bold text-slate-800">Danh bạ, Bản đồ & Mã QR {appSettings.village_name}</h2>
@@ -4929,7 +5129,7 @@ export default function App() {
               </div>
             )}
 
-            {/* ==================== TAB 6: PHẢN ÁNH & GÓP Ý ==================== */}
+            {/* ==================== TAB 7: PHẢN ÁNH & GÓP Ý ==================== */}
             {tab === 'voice' && (
               <div className="space-y-4">
                 <div className="flex gap-2 bg-white p-1.5 rounded-2xl border border-slate-100 shadow-sm">
@@ -5094,14 +5294,14 @@ export default function App() {
         )}
       </main>
 
-      {/* Thanh điều hướng 5 mục chính dưới màn hình */}
+      {/* Thanh điều hướng đáy màn hình */}
       <nav className="fixed bottom-0 inset-x-0 bg-white border-t border-slate-200 flex justify-around py-2 z-40">
         {[
           { id: 'home', label: 'Trang chủ', icon: Home },
+          { id: 'announcements', label: 'Thông báo', icon: Bell },
           { id: 'feed', label: 'Tin & Lịch', icon: Newspaper },
           { id: 'albums', label: 'Thư viện ảnh', icon: Images },
           { id: 'finance', label: 'Ủng hộ & Quỹ', icon: HeartHandshake },
-          { id: 'directory', label: 'Danh bạ', icon: Compass },
         ].map(n => {
           const Icon = n.icon;
           const active = tab === n.id;
@@ -5120,7 +5320,6 @@ export default function App() {
           className="fixed inset-0 bg-black/85 backdrop-blur-sm z-50 flex flex-col justify-between p-3 sm:p-6"
           onClick={() => setActiveAlbumModal(null)}
         >
-          {/* Thanh trên của trình xem ảnh */}
           <div
             className="max-w-3xl w-full mx-auto flex items-center justify-between gap-3 text-white"
             onClick={(e) => e.stopPropagation()}
@@ -5150,7 +5349,6 @@ export default function App() {
             </div>
           </div>
 
-          {/* Khung ảnh chính hỗ trợ vuốt ngang trên điện thoại */}
           <div
             className="relative max-w-4xl w-full mx-auto flex-1 flex items-center justify-center my-3 select-none"
             onClick={(e) => e.stopPropagation()}
@@ -5196,7 +5394,6 @@ export default function App() {
             )}
           </div>
 
-          {/* Dải ảnh thu nhỏ để bấm chọn nhanh */}
           <div
             className="max-w-3xl w-full mx-auto space-y-2"
             onClick={(e) => e.stopPropagation()}
