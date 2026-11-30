@@ -7,7 +7,6 @@ import {
   MessageSquareWarning,
   Images,
   Search,
-  Share2,
   Link2,
   Check,
   Plus,
@@ -92,7 +91,7 @@ const isPublishedNow = (item) => {
 const buildShareUrl = (type, id) => {
   const origin = window.location.origin;
   if (!id) return `${origin}/`;
-  return `${origin}/api/share?type=${encodeURIComponent(type)}&id=${encodeURIComponent(id)}`;
+  return `${origin}/api/share?type=${encodeURIComponent(type || 'news')}&id=${encodeURIComponent(id)}`;
 };
 
 const extractStoragePath = (urlOrPath, bucketName) => {
@@ -139,21 +138,18 @@ const downloadImageFile = async (imageUrl, fileName = 'anh-thon-an-son.jpg') => 
     link.remove();
   }
 };
-
 export default function App() {
-  const [activeTab, setActiveTab] = useState('home'); // 'home' | 'announcements' | 'news' | 'schedules' | 'library' | 'feedback' | 'admin'
-  const [fontSizeMode, setFontSizeMode] = useState('normal'); // 'normal' | 'large'
+  const [activeTab, setActiveTab] = useState('home');
+  const [fontSizeMode, setFontSizeMode] = useState('normal');
   const [searchQuery, setSearchQuery] = useState('');
   const [copiedId, setCopiedId] = useState('');
   const [toastMsg, setToastMsg] = useState('');
 
-  // Dữ liệu nội dung thôn
   const [announcements, setAnnouncements] = useState([]);
   const [newsList, setNewsList] = useState([]);
   const [schedules, setSchedules] = useState([]);
   const [feedbacks, setFeedbacks] = useState([]);
 
-  // Thư viện số (không giới hạn album ảnh)
   const [albums, setAlbums] = useState([]);
   const [albumPhotos, setAlbumPhotos] = useState([]);
   const [selectedAlbumId, setSelectedAlbumId] = useState(null);
@@ -163,27 +159,23 @@ export default function App() {
     index: 0,
   });
 
-  // Ảnh nền giao diện
   const [bgImageUrl, setBgImageUrl] = useState(DEFAULT_BG_IMAGE);
   const [bgInputUrl, setBgInputUrl] = useState(DEFAULT_BG_IMAGE);
   const [bgOverlayOpacity, setBgOverlayOpacity] = useState(0.86);
   const [savingBg, setSavingBg] = useState(false);
 
-  // Chi tiết bài viết & phân cụm tin tức
   const [selectedPost, setSelectedPost] = useState(null);
   const [showAllHomeNews, setShowAllHomeNews] = useState(false);
   const [homeNewsSectionIndex, setHomeNewsSectionIndex] = useState(0);
   const [heroSlideIndex, setHeroSlideIndex] = useState(0);
 
-  // Đăng nhập & quản trị
   const [session, setSession] = useState(null);
-  const [adminTab, setAdminTab] = useState('library'); // 'library' | 'appearance' | 'posts' | 'feedbacks'
+  const [adminTab, setAdminTab] = useState('library');
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState('');
 
-  // Form tạo / sửa Album Thư viện số
   const [newAlbumTitle, setNewAlbumTitle] = useState('');
   const [newAlbumDesc, setNewAlbumDesc] = useState('');
   const [newAlbumCoverFile, setNewAlbumCoverFile] = useState(null);
@@ -192,14 +184,12 @@ export default function App() {
   const [editAlbumDesc, setEditAlbumDesc] = useState('');
   const [albumBusy, setAlbumBusy] = useState(false);
 
-  // Form tải ảnh vào Album Thư viện số
   const [targetAlbumId, setTargetAlbumId] = useState('');
   const [uploadFiles, setUploadFiles] = useState([]);
   const [uploadCaption, setUploadCaption] = useState('');
   const [uploadingPhotos, setUploadingPhotos] = useState(false);
 
-  // Form tạo bài đăng nhanh (Thông báo / Tin tức / Lịch sinh hoạt)
-  const [postCategory, setPostCategory] = useState('news'); // 'announcements' | 'news' | 'schedules'
+  const [postCategory, setPostCategory] = useState('news');
   const [postTitle, setPostTitle] = useState('');
   const [postSummary, setPostSummary] = useState('');
   const [postContent, setPostContent] = useState('');
@@ -208,7 +198,6 @@ export default function App() {
   const [postScheduleLocation, setPostScheduleLocation] = useState(VILLAGE_HALL_NAME);
   const [submittingPost, setSubmittingPost] = useState(false);
 
-  // Form phản ánh / góp ý của người dân
   const [fbSenderName, setFbSenderName] = useState('');
   const [fbPhone, setFbPhone] = useState('');
   const [fbTitle, setFbTitle] = useState('');
@@ -225,12 +214,10 @@ export default function App() {
     }, 3200);
   };
 
-  // Áp dụng cỡ chữ lớn/nhỏ cho html[data-font-size]
   useEffect(() => {
     document.documentElement.setAttribute('data-font-size', fontSizeMode);
   }, [fontSizeMode]);
 
-  // Theo dõi phiên đăng nhập quản trị
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => {
       setSession(data?.session || null);
@@ -243,7 +230,6 @@ export default function App() {
     };
   }, []);
 
-  // Tải toàn bộ dữ liệu ban đầu
   const fetchAllData = async () => {
     try {
       const [annRes, newsRes, schRes, fbRes, albRes, photoRes, setRes] =
@@ -287,16 +273,13 @@ export default function App() {
           }
         }
       }
-    } catch (_) {
-      // Giữ trạng thái an toàn nếu mạng tạm gián đoạn
-    }
+    } catch (_) {}
   };
 
   useEffect(() => {
     fetchAllData();
   }, []);
 
-  // Mở thẳng bài viết khi người dùng bấm vào link chia sẻ (?post=...)
   const allPublishedItems = useMemo(() => {
     const pubAnn = announcements.filter(isPublishedNow).map((x) => ({ ...x, _type: 'announcements' }));
     const pubNews = newsList.filter(isPublishedNow).map((x) => ({ ...x, _type: 'news' }));
@@ -315,7 +298,6 @@ export default function App() {
     }
   }, [allPublishedItems]);
 
-  // Danh sách đã lọc theo từ khóa tìm kiếm
   const q = searchQuery.trim().toLowerCase();
 
   const publishedAnnouncements = useMemo(() => {
@@ -367,7 +349,6 @@ export default function App() {
     return albumPhotos.filter((p) => p.album_id === activeAlbum.id);
   }, [albumPhotos, activeAlbum]);
 
-  // Phân cụm tin tức ở Trang chủ (mỗi cụm 5 bài)
   const totalHomeNewsSections = Math.max(
     1,
     Math.ceil(allPublishedNews.length / NEWS_ITEMS_PER_SECTION)
@@ -384,7 +365,6 @@ export default function App() {
     return allPublishedNews.slice(start, start + NEWS_ITEMS_PER_SECTION);
   }, [allPublishedNews, showAllHomeNews, safeHomeNewsSectionIndex]);
 
-  // Danh sách slide nổi bật ở Trang chủ
   const heroSlides = useMemo(() => {
     const combined = [
       ...allPublishedNews.filter((n) => n.image_url).slice(0, 3).map((x) => ({ ...x, _type: 'news' })),
@@ -409,8 +389,6 @@ export default function App() {
     }, 5500);
     return () => clearInterval(timer);
   }, [heroSlides.length]);
-
-  // Sao chép liên kết chia sẻ (nổi ảnh khi dán lên Facebook/Zalo qua /api/share)
   const handleCopyShareLink = async (type, id, keyTag) => {
     const url = buildShareUrl(type, id);
     try {
@@ -423,7 +401,6 @@ export default function App() {
     }
   };
 
-  // Đăng nhập / Đăng xuất quản trị viên
   const handleAdminLogin = async (e) => {
     e.preventDefault();
     setAuthLoading(true);
@@ -451,7 +428,6 @@ export default function App() {
     notify('Đã đăng xuất phiên quản trị.');
   };
 
-  // Lưu cấu hình Ảnh nền giao diện
   const saveBackgroundSetting = async (nextUrl, nextOpacity = bgOverlayOpacity) => {
     const cleanUrl = String(nextUrl || '').trim() || DEFAULT_BG_IMAGE;
     setSavingBg(true);
@@ -511,7 +487,6 @@ export default function App() {
     }
   };
 
-  // Quản lý Album Thư viện số (không giới hạn số album)
   const handleCreateAlbum = async (e) => {
     e.preventDefault();
     if (!newAlbumTitle.trim()) {
@@ -626,7 +601,6 @@ export default function App() {
     }
   };
 
-  // Tải thêm ảnh vào Album & xóa ảnh khỏi Album
   const handleUploadPhotosToAlbum = async (e) => {
     e.preventDefault();
     const albumIdToUse = targetAlbumId || selectedAlbumId || albums[0]?.id;
@@ -700,7 +674,6 @@ export default function App() {
     }
   };
 
-  // Đăng bài viết mới (Thông báo / Tin tức / Lịch sinh hoạt)
   const handleCreatePost = async (e) => {
     e.preventDefault();
     if (!postTitle.trim()) {
@@ -756,7 +729,6 @@ export default function App() {
     }
   };
 
-  // Gửi phản ánh / góp ý & xóa phản ánh kèm dọn tệp đính kèm an toàn
   const handleSubmitFeedback = async (e) => {
     e.preventDefault();
     if (!fbTitle.trim() || !fbContent.trim()) {
@@ -834,16 +806,13 @@ export default function App() {
     { id: 'feedback', label: 'Phản ánh – Góp ý', icon: MessageSquareWarning },
     { id: 'admin', label: session ? 'Quản trị thôn' : 'Quản trị', icon: ShieldCheck },
   ];
-
   return (
     <div className="relative min-h-screen text-slate-800">
-      {/* Ảnh nền giao diện toàn trang */}
       <div
         aria-hidden="true"
         className="fixed inset-0 -z-20 bg-cover bg-center bg-no-repeat transition-all duration-500"
         style={{ backgroundImage: `url("${bgImageUrl || DEFAULT_BG_IMAGE}")` }}
       />
-      {/* Lớp phủ làm dịu nền giúp chữ & thẻ luôn dễ đọc */}
       <div
         aria-hidden="true"
         className="fixed inset-0 -z-10 transition-opacity duration-300"
@@ -853,14 +822,12 @@ export default function App() {
         }}
       />
 
-      {/* Thông báo nhanh */}
       {toastMsg && (
         <div className="no-print fixed bottom-5 right-5 z-50 max-w-sm rounded-xl bg-emerald-800 px-4 py-3 text-sm font-medium text-white shadow-xl">
           {toastMsg}
         </div>
       )}
 
-      {/* Phần đầu trang (Header) */}
       <header className="no-print sticky top-0 z-30 border-b border-emerald-900/15 bg-emerald-800/95 text-white shadow-md backdrop-blur">
         <div className="mx-auto max-w-7xl px-3 py-3 sm:px-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -887,7 +854,6 @@ export default function App() {
               </div>
             </button>
 
-            {/* Ô tìm kiếm thông minh + Cỡ chữ A-/A+ + In */}
             <div className="flex flex-1 flex-wrap items-center justify-end gap-2 sm:max-w-xl">
               <div className="relative min-w-[180px] flex-1">
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
@@ -943,7 +909,6 @@ export default function App() {
             </div>
           </div>
 
-          {/* Thanh điều hướng chính */}
           <nav className="mt-3 flex gap-1.5 overflow-x-auto pb-1">
             {navItems.map((item) => {
               const Icon = item.icon;
@@ -971,9 +936,7 @@ export default function App() {
         </div>
       </header>
 
-      {/* Nội dung chính */}
       <main className="mx-auto max-w-7xl px-3 py-5 sm:px-6">
-        {/* Khung xem chi tiết bài viết */}
         {selectedPost && (
           <div className="mb-6 rounded-2xl border border-slate-200 bg-white/95 p-5 shadow-lg sm:p-7">
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
@@ -1039,10 +1002,8 @@ export default function App() {
           </div>
         )}
 
-        {/* TAB 1: TRANG CHỦ THÔNG MINH */}
         {!selectedPost && activeTab === 'home' && (
           <div className="space-y-6">
-            {/* Banner tiêu điểm nổi bật + Thẻ thông tin nhanh thôn */}
             <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
               <div className="relative overflow-hidden rounded-2xl border border-slate-200 bg-slate-900 text-white shadow-lg lg:col-span-2">
                 <img
@@ -1123,7 +1084,6 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Cột phải: Thông tin nhanh cộng đồng & lối tắt thông minh */}
               <div className="flex flex-col justify-between gap-4 rounded-2xl border border-slate-200 bg-white/95 p-5 shadow-md">
                 <div>
                   <div className="flex items-center justify-between">
@@ -1177,7 +1137,6 @@ export default function App() {
               </div>
             </div>
 
-            {/* Thống kê nhanh 4 thẻ */}
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               <button
                 type="button"
@@ -1221,7 +1180,6 @@ export default function App() {
               </button>
             </div>
 
-            {/* Khối Tin tức trên Trang chủ */}
             <section className="rounded-2xl border border-slate-200 bg-white/95 p-5 shadow-md">
               <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
                 <h3 className="flex items-center gap-2 text-lg font-bold text-slate-900">
@@ -1336,7 +1294,6 @@ export default function App() {
               )}
             </section>
 
-            {/* Xem nhanh Thư viện số ngay trên Trang chủ */}
             <section className="rounded-2xl border border-slate-200 bg-white/95 p-5 shadow-md">
               <div className="mb-4 flex items-center justify-between">
                 <h3 className="flex items-center gap-2 text-lg font-bold text-slate-900">
@@ -1400,7 +1357,6 @@ export default function App() {
           </div>
         )}
 
-        {/* TAB 2, 3, 4: THÔNG BÁO / TIN TỨC / LỊCH SINH HOẠT */}
         {!selectedPost &&
           (activeTab === 'announcements' ||
             activeTab === 'news' ||
@@ -1502,7 +1458,6 @@ export default function App() {
             </div>
           )}
 
-        {/* TAB 5: THƯ VIỆN SỐ (KHÔNG GIỚI HẠN ALBUM, XEM & TẢI ẢNH VỀ) */}
         {!selectedPost && activeTab === 'library' && (
           <div className="space-y-6">
             <div className="rounded-2xl border border-slate-200 bg-white/95 p-5 shadow-md">
@@ -1531,7 +1486,6 @@ export default function App() {
                 )}
               </div>
 
-              {/* Danh sách album không giới hạn */}
               <div className="mt-5">
                 <h3 className="mb-3 text-sm font-bold uppercase tracking-wider text-slate-500">
                   Danh sách Album ({filteredAlbums.length})
@@ -1587,7 +1541,6 @@ export default function App() {
               </div>
             </div>
 
-            {/* Ảnh trong album đang chọn */}
             {activeAlbum && (
               <div className="rounded-2xl border border-slate-200 bg-white/95 p-5 shadow-md">
                 <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
@@ -1675,7 +1628,6 @@ export default function App() {
           </div>
         )}
 
-        {/* TAB 6: PHẢN ÁNH – GÓP Ý */}
         {!selectedPost && activeTab === 'feedback' && (
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
             <form
@@ -1807,7 +1759,6 @@ export default function App() {
           </div>
         )}
 
-        {/* TAB 7: TRANG QUẢN TRỊ */}
         {!selectedPost && activeTab === 'admin' && (
           <div>
             {!session ? (
@@ -1900,10 +1851,8 @@ export default function App() {
                   </button>
                 </div>
 
-                {/* Quản lý Thư viện số: Không giới hạn album, thêm/sửa/xóa album & thêm/xóa ảnh */}
                 {adminTab === 'library' && (
                   <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-                    {/* Cột 1: Tạo album mới + Tải nhiều ảnh vào album */}
                     <div className="space-y-6">
                       <form
                         onSubmit={handleCreateAlbum}
@@ -2007,7 +1956,6 @@ export default function App() {
                       </form>
                     </div>
 
-                    {/* Cột 2: Điều chỉnh, thêm bớt ảnh trong từng album */}
                     <div className="space-y-4 rounded-2xl border border-slate-200 bg-white/95 p-5 shadow-md">
                       <h3 className="text-base font-bold text-slate-900">
                         Danh sách Album hiện có ({albums.length})
@@ -2128,7 +2076,6 @@ export default function App() {
                   </div>
                 )}
 
-                {/* Quản lý Ảnh nền giao diện */}
                 {adminTab === 'appearance' && (
                   <div className="max-w-2xl space-y-4 rounded-2xl border border-slate-200 bg-white/95 p-5 shadow-md">
                     <h3 className="flex items-center gap-2 text-lg font-bold text-slate-900">
@@ -2209,7 +2156,6 @@ export default function App() {
                   </div>
                 )}
 
-                {/* Đăng bài nhanh (Thông báo / Tin tức / Lịch sinh hoạt) */}
                 {adminTab === 'posts' && (
                   <form
                     onSubmit={handleCreatePost}
@@ -2318,7 +2264,6 @@ export default function App() {
         )}
       </main>
 
-      {/* Khung xem ảnh phóng to (Lightbox) cho Thư viện số */}
       {lightboxState.open && lightboxState.photos[lightboxState.index] && (
         <div className="no-print fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-4">
           <button
@@ -2390,7 +2335,6 @@ export default function App() {
         </div>
       )}
 
-      {/* Chân trang */}
       <footer className="no-print mt-10 border-t border-slate-200 bg-emerald-950 text-emerald-100">
         <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-2 px-4 py-5 text-center text-xs sm:flex-row sm:px-6 sm:text-left">
           <div>
