@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import { supabase, isConfigured } from './supabaseClient';
 
-const APP_VERSION = 'v1.8.0';
+const APP_VERSION = 'v1.8.1';
 const PUBLIC_PAGE_SIZE = 6;
 const MAX_ALBUM_PHOTOS = 15;
 const SEEN_IDS_KEY = 'thon_an_son_seen_post_ids_v1';
@@ -392,7 +392,7 @@ export default function App() {
   const isInitialAdmin = typeof window !== 'undefined' && window.location.pathname.startsWith('/admin');
   const [mode, setMode] = useState(isInitialAdmin ? 'admin' : 'public');
   const [tab, setTab] = useState('home'); // 'home' | 'announcements' | 'feed' | 'albums' | 'finance' | 'directory' | 'voice'
-  const [feedSubTab, setFeedSubTab] = useState('all');
+  const [feedSubTab, setFeedSubTab] = useState('all'); // 'all' | 'news' | 'events' (không lặp Thông báo)
   const [directorySubTab, setDirectorySubTab] = useState('officials');
   const [voiceSubTab, setVoiceSubTab] = useState('feedback');
   const [adminTab, setAdminTab] = useState('overview');
@@ -505,7 +505,6 @@ export default function App() {
   // Pagination states
   const [homeFeedPage, setHomeFeedPage] = useState(1);
   const [annTabPage, setAnnTabPage] = useState(1);
-  const [feedAnnPage, setFeedAnnPage] = useState(1);
   const [feedNewsPage, setFeedNewsPage] = useState(1);
   const [albumsPage, setAlbumsPage] = useState(1);
   const [financeDonPage, setFinanceDonPage] = useState(1);
@@ -932,7 +931,7 @@ export default function App() {
   const navigatePublic = (targetTab, subTab) => {
     setMode('public');
     setTab(targetTab);
-    if (targetTab === 'feed' && subTab) setFeedSubTab(subTab);
+    if (targetTab === 'feed') setFeedSubTab(subTab || 'all');
     if (targetTab === 'directory' && subTab) setDirectorySubTab(subTab);
     if (targetTab === 'voice' && subTab) setVoiceSubTab(subTab);
     if (targetTab === 'finance' && subTab) setFinancePublicSubTab(subTab);
@@ -1177,11 +1176,11 @@ export default function App() {
     }, 150);
   };
 
-  // Tạo link chia sẻ qua endpoint Open Graph /api/api/share để Facebook & Zalo hiện ảnh bìa bài viết
+  // Tạo link chia sẻ qua endpoint Open Graph /api/share khớp trực tiếp với api/share.js và vercel.json
   const getPostShareUrl = (type, id) => {
     const origin = typeof window !== 'undefined' ? window.location.origin : siteUrl;
     if (!id) return origin;
-    return `${origin}/api/api/share?id=${encodeURIComponent(`${type}-${id}`)}`;
+    return `${origin}/api/share?id=${encodeURIComponent(`${type}-${id}`)}`;
   };
 
   const handleCopyPostLink = async (type, item) => {
@@ -3924,7 +3923,7 @@ export default function App() {
                 <div className="flex items-center justify-between">
                   <div>
                     <div className="font-bold text-lg">Phiên bản hiện tại: {APP_VERSION}</div>
-                    <p className="text-sm text-slate-500">Đầu trang có phông nền ảnh, thanh tab trên thanh xanh (có mục Thông báo & Trang chủ), băng chuyền bài viết lướt nhau, Thư viện ảnh (tối đa {MAX_ALBUM_PHOTOS} ảnh/album) có đẩy chuông báo, và chia sẻ link hiển thị ảnh trên Facebook/Zalo.</p>
+                    <p className="text-sm text-slate-500">Đầu trang có phông nền ảnh, thanh tab trên thanh xanh (có mục Thông báo & Trang chủ), băng chuyền bài viết lướt nhau, mục Tin & Lịch gọn không lặp Thông báo, Thư viện ảnh (tối đa {MAX_ALBUM_PHOTOS} ảnh/album) có đẩy chuông báo, và chia sẻ link hiển thị ảnh trên Facebook/Zalo.</p>
                   </div>
                   <button onClick={() => window.location.reload()} className="bg-slate-100 hover:bg-slate-200 px-4 py-2 rounded-xl text-sm font-medium flex items-center gap-2"><RefreshCw className="w-4 h-4" /> Kiểm tra cập nhật</button>
                 </div>
@@ -3941,7 +3940,7 @@ export default function App() {
     );
   }
 
-  // ==================== SMART PUBLIC RESIDENT VIEW (v1.8.0) ====================
+  // ==================== SMART PUBLIC RESIDENT VIEW (v1.8.1) ====================
   const topNavTabs = [
     { id: 'home', label: 'Trang chủ' },
     { id: 'announcements', label: `Thông báo (${publishedAnnouncements.length})` },
@@ -3995,7 +3994,6 @@ export default function App() {
 
   const pagedHomeLatestFeed = paginateSlice(combinedLatestFeed, homeFeedPage, PUBLIC_PAGE_SIZE);
   const pagedAnnouncementsTab = paginateSlice(publishedAnnouncements, annTabPage, PUBLIC_PAGE_SIZE);
-  const pagedFeedAnnouncements = paginateSlice(publishedAnnouncements, feedAnnPage, PUBLIC_PAGE_SIZE);
   const pagedFeedNews = paginateSlice(allPublishedNews, feedNewsPage, PUBLIC_PAGE_SIZE);
   const pagedAlbums = paginateSlice(photoAlbums, albumsPage, PUBLIC_PAGE_SIZE);
   const pagedDonationsPublic = paginateSlice(filteredDonationsPublic, financeDonPage, PUBLIC_PAGE_SIZE);
@@ -4445,7 +4443,7 @@ export default function App() {
               </div>
             )}
 
-            {/* ==================== TAB 2: THÔNG BÁO THÔN ==================== */}
+            {/* ==================== TAB 2: THÔNG BÁO THÔN (ĐỘC LẬP) ==================== */}
             {tab === 'announcements' && (
               <div className="space-y-4">
                 <div className="flex items-center justify-between">
@@ -4633,7 +4631,7 @@ export default function App() {
               </div>
             )}
 
-            {/* ==================== TAB 4: BẢNG TIN & LỊCH THÔN ==================== */}
+            {/* ==================== TAB 4: TIN & LỊCH THÔN (CHỈ TIN TỨC & LỊCH — KHÔNG LẶP THÔNG BÁO) ==================== */}
             {tab === 'feed' && (
               <div className="space-y-4">
                 <div className="flex items-center justify-between">
@@ -4642,8 +4640,7 @@ export default function App() {
 
                 <div className="flex gap-1.5 overflow-x-auto bg-white p-1.5 rounded-2xl border border-slate-100 shadow-sm">
                   {[
-                    { id: 'all', label: `Tất cả (${publishedAnnouncements.length + allPublishedNews.length})` },
-                    { id: 'announcements', label: `Thông báo (${publishedAnnouncements.length})` },
+                    { id: 'all', label: `Tất cả (${allPublishedNews.length + upcomingEvents.length})` },
                     { id: 'news', label: `Tin tức (${allPublishedNews.length})` },
                     { id: 'events', label: `Lịch thôn (${upcomingEvents.length})` },
                   ].map((f) => (
@@ -4651,7 +4648,7 @@ export default function App() {
                       key={f.id}
                       type="button"
                       onClick={() => setFeedSubTab(f.id)}
-                      className={`px-3 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition ${
+                      className={`flex-1 px-3 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition ${
                         feedSubTab === f.id ? 'bg-emerald-700 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50'
                       }`}
                     >
@@ -4660,77 +4657,10 @@ export default function App() {
                   ))}
                 </div>
 
-                {(feedSubTab === 'all' || feedSubTab === 'announcements') && (
-                  <div className="space-y-3">
-                    {publishedAnnouncements.length === 0 && feedSubTab === 'announcements' && (
-                      <p className="text-slate-500 text-sm">Chưa có thông báo nào.</p>
-                    )}
-                    {pagedFeedAnnouncements.map((a) => {
-                      const postKey = `announcements-${a.id}`;
-                      const isHighlighted = highlightedPost === postKey;
-                      return (
-                        <div
-                          key={a.id}
-                          id={`post-${postKey}`}
-                          className={`bg-white p-5 rounded-2xl border shadow-sm space-y-2 transition ${
-                            isHighlighted ? 'ring-2 ring-emerald-500 border-emerald-400' : 'border-slate-100'
-                          }`}
-                        >
-                          <div className="flex items-center gap-2 text-xs text-slate-400">
-                            <span className="font-bold text-emerald-700">Thông báo</span>
-                            <span>• {a.is_pinned ? '📌 Đã ghim • ' : ''}{new Date(a.created_at).toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}</span>
-                          </div>
-                          <h3
-                            onClick={() => openAnnouncementDetail(a)}
-                            className="font-bold text-lg text-slate-800 cursor-pointer hover:text-emerald-700"
-                          >
-                            {a.title}
-                          </h3>
-                          <p
-                            onClick={() => openAnnouncementDetail(a)}
-                            className="text-slate-600 whitespace-pre-line text-sm line-clamp-4 cursor-pointer"
-                          >
-                            {a.cleanContent}
-                          </p>
-                          {a.image_url && (
-                            <button type="button" onClick={() => openAnnouncementDetail(a)} className="block w-full pt-1 text-left">
-                              <img src={a.image_url} alt={a.title} className="w-full max-h-96 object-contain rounded-xl border border-slate-100 bg-slate-50" />
-                            </button>
-                          )}
-                          <div className="pt-2 flex items-center justify-between gap-2">
-                            <button
-                              type="button"
-                              onClick={() => openAnnouncementDetail(a)}
-                              className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 px-3.5 py-2 rounded-xl transition"
-                            >
-                              <BookOpen className="w-4 h-4" /> Đọc chi tiết
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleCopyPostLink('announcements', a)}
-                              className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 px-3.5 py-2 rounded-xl transition"
-                            >
-                              {copiedKey === postKey ? <Check className="w-4 h-4 text-emerald-700" /> : <Copy className="w-4 h-4" />}
-                              {copiedKey === postKey ? 'Đã sao chép link' : 'Sao chép link FB/Zalo'}
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
-
-                    <PaginationControls
-                      currentPage={feedAnnPage}
-                      totalItems={publishedAnnouncements.length}
-                      pageSize={PUBLIC_PAGE_SIZE}
-                      onPageChange={setFeedAnnPage}
-                    />
-                  </div>
-                )}
-
                 {(feedSubTab === 'all' || feedSubTab === 'news') && (
                   <div className="space-y-3">
                     {allPublishedNews.length === 0 && feedSubTab === 'news' && (
-                      <p className="text-slate-500 text-sm">Chưa có bài viết nào.</p>
+                      <p className="text-slate-500 text-sm">Chưa có bài viết tin tức nào.</p>
                     )}
                     {pagedFeedNews.map((n) => {
                       const shareType = n.sourceAnnId ? 'announcements' : 'news';
@@ -4813,9 +4743,13 @@ export default function App() {
                   </div>
                 )}
 
-                {feedSubTab === 'events' && (
+                {(feedSubTab === 'all' || feedSubTab === 'events') && (
                   <div className="space-y-3">
-                    {upcomingEvents.length === 0 && <p className="text-slate-500 text-sm">Chưa có lịch sinh hoạt sắp tới.</p>}
+                    {upcomingEvents.length === 0 && (
+                      <div className="bg-white p-5 rounded-2xl border border-slate-100 text-center text-sm text-slate-500">
+                        Chưa có lịch sinh hoạt sắp tới.
+                      </div>
+                    )}
                     {upcomingEvents.map((ev) => {
                       const postKey = `events-${ev.id}`;
                       const isHighlighted = highlightedPost === postKey;
