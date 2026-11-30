@@ -4,5 +4,15 @@
       "path": "/api/cron-publish",
       "schedule": "30 23 * * *"
     }
+  ],
+  "rewrites": [
+    {
+      "source": "/api/share",
+      "destination": "/api/share"
+    },
+    {
+      "source": "/((?!api/).*)",
+      "destination": "/index.html"
+    }
   ]
 }
